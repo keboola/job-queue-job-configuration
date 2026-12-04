@@ -26,7 +26,7 @@
         "keboola/common-exceptions": "^1.2",
         "keboola/input-mapping": "^23.2",
         "keboola/output-mapping": "^27.12",
-        "keboola/staging-provider": "^12.3",
+        "keboola/staging-provider": "^12.3 || ^13.0",
         "keboola/storage-api-client": "^18.2.5",
         "psr/log": "^3.0",
         "symfony/config": "^6.4|^7.0"
