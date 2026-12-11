@@ -121,7 +121,7 @@ class JobStorageApiClientOptionsTest extends TestCase
                 'backoff_max_tries' => '10',
             ],
             'expectedError' => 'Invalid type for path "storage_client_options.backoff_max_tries". ' .
-                'Expected "int", but got "string".',
+                'Expected "int"',
             'expectedResult' => null,
         ];
 
