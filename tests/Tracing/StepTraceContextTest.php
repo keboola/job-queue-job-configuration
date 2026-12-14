@@ -7,134 +7,71 @@ namespace Keboola\JobQueue\JobConfiguration\Tests\Tracing;
 use Keboola\JobQueue\JobConfiguration\Tracing\StepTraceContext;
 use Keboola\Temp\Temp;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Process\Process;
 
 class StepTraceContextTest extends TestCase
 {
-    private const EXPORT_SCRIPT = <<<'PHP'
-        $span = DDTrace\start_span();
-        (new Keboola\JobQueue\JobConfiguration\Tracing\StepTraceContext($argv[1]))->export();
-        echo json_encode(['traceId' => DDTrace\trace_id(), 'spanId' => $span->id]);
-        DDTrace\close_span();
-        PHP;
-
-    private const IMPORT_SCRIPT = <<<'PHP'
-        (new Keboola\JobQueue\JobConfiguration\Tracing\StepTraceContext($argv[1]))->import();
-        $root = DDTrace\root_span();
-        $parentId = isset($root->parentId) ? $root->parentId : null;
-        echo json_encode(['traceId' => DDTrace\trace_id(), 'parentId' => $parentId]);
-        PHP;
+    private const TRACEPARENT = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
 
     private string $dataDirPath;
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        if (!extension_loaded('ddtrace')) {
-            self::markTestSkipped('ddtrace extension is not loaded');
-        }
-
         $this->dataDirPath = (new Temp())->getTmpFolder();
     }
 
-    public function testExportWritesActiveSpanContext(): void
+    public function testWrittenContextIsReadBack(): void
     {
-        $exporter = $this->runPhp(self::EXPORT_SCRIPT);
+        $carrier = ['traceparent' => self::TRACEPARENT, 'tracestate' => 'vendor=value'];
 
-        $headers = json_decode(
-            (string) file_get_contents($this->dataDirPath . '/' . StepTraceContext::FILE_NAME),
-            true,
-            flags: JSON_THROW_ON_ERROR,
-        );
-        self::assertIsArray($headers);
-        self::assertSame($exporter['spanId'], $headers['x-datadog-parent-id'] ?? null);
-        self::assertArrayHasKey('x-datadog-trace-id', $headers);
+        (new StepTraceContext($this->dataDirPath))->write($carrier);
+
+        self::assertSame($carrier, (new StepTraceContext($this->dataDirPath))->read());
     }
 
-    public function testExportWithTracerDisabledWritesNoFile(): void
+    public function testFileHoldsW3cHeaders(): void
     {
-        $this->runPhp(
-            '(new Keboola\JobQueue\JobConfiguration\Tracing\StepTraceContext($argv[1]))->export(); echo "{}";',
-            ['DD_TRACE_ENABLED' => 'false'],
+        (new StepTraceContext($this->dataDirPath))->write(['traceparent' => self::TRACEPARENT]);
+
+        self::assertSame(
+            ['traceparent' => self::TRACEPARENT],
+            json_decode(
+                (string) file_get_contents($this->dataDirPath . '/' . StepTraceContext::FILE_NAME),
+                true,
+                flags: JSON_THROW_ON_ERROR,
+            ),
         );
+    }
+
+    public function testEmptyContextWritesNoFile(): void
+    {
+        (new StepTraceContext($this->dataDirPath))->write([]);
 
         self::assertFileDoesNotExist($this->dataDirPath . '/' . StepTraceContext::FILE_NAME);
     }
 
-    public function testStepProcessContinuesExportedTrace(): void
+    public function testReadWithoutFileReturnsNoContext(): void
     {
-        $exporter = $this->runPhp(self::EXPORT_SCRIPT);
-        $importer = $this->runPhp(self::IMPORT_SCRIPT);
-
-        self::assertSame($exporter['traceId'], $importer['traceId']);
-        self::assertSame($exporter['spanId'], $importer['parentId']);
+        self::assertSame([], (new StepTraceContext($this->dataDirPath))->read());
     }
 
-    public function testImportWithoutFileKeepsOwnTrace(): void
+    public function testReadIgnoresMalformedFile(): void
     {
-        $importer = $this->runPhp(self::IMPORT_SCRIPT);
+        file_put_contents($this->dataDirPath . '/' . StepTraceContext::FILE_NAME, '{"traceparent": ');
 
-        self::assertNull($importer['parentId']);
+        self::assertSame([], (new StepTraceContext($this->dataDirPath))->read());
     }
 
-    public function testImportIgnoresMalformedFile(): void
-    {
-        file_put_contents($this->dataDirPath . '/' . StepTraceContext::FILE_NAME, '{"x-datadog-trace-id": ');
-
-        $importer = $this->runPhp(self::IMPORT_SCRIPT);
-
-        self::assertNull($importer['parentId']);
-    }
-
-    public function testImportSkipsNonStringValues(): void
+    public function testReadSkipsNonStringValues(): void
     {
         file_put_contents(
             $this->dataDirPath . '/' . StepTraceContext::FILE_NAME,
-            (string) json_encode([
-                'x-datadog-trace-id' => '1234567890123456789',
-                'x-datadog-parent-id' => 987654321,
-            ]),
+            (string) json_encode(['traceparent' => self::TRACEPARENT, 'tracestate' => 123]),
         );
 
-        $importer = $this->runPhp(self::IMPORT_SCRIPT);
-
-        self::assertSame('1234567890123456789', $importer['traceId']);
-        // ddtrace would accept the int parent id
-        self::assertNull($importer['parentId']);
-    }
-
-    /**
-     * @param array<string, string> $env
-     * @return array<string, mixed>
-     */
-    private function runPhp(string $code, array $env = []): array
-    {
-        $script = sprintf(
-            "<?php\nrequire %s;\n%s\n",
-            var_export(__DIR__ . '/../../vendor/autoload.php', true),
-            $code,
+        self::assertSame(
+            ['traceparent' => self::TRACEPARENT],
+            (new StepTraceContext($this->dataDirPath))->read(),
         );
-        $scriptPath = sys_get_temp_dir() . '/' . uniqid('step-trace-context-') . '.php';
-        file_put_contents($scriptPath, $script);
-
-        try {
-            $process = new Process(
-                ['php', $scriptPath, $this->dataDirPath],
-                env: [
-                    'DD_TRACE_CLI_ENABLED' => 'true',
-                    'DD_TRACE_AGENT_URL' => 'http://localhost:1',
-                    ...$env,
-                ],
-            );
-            $process->mustRun();
-        } finally {
-            unlink($scriptPath);
-        }
-
-        $output = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
-        self::assertIsArray($output);
-        /** @var array<string, mixed> $output */
-        return $output;
     }
 }

@@ -6,16 +6,12 @@ namespace Keboola\JobQueue\JobConfiguration\Tracing;
 
 use JsonException;
 use RuntimeException;
-use function DDTrace\consume_distributed_tracing_headers;
-use function DDTrace\generate_distributed_tracing_headers;
 
 /**
- * Carries the Datadog trace context from the service container to a step container through the step data dir,
- * so the step's own trace continues under the service container span that runs the step.
+ * Carries the W3C trace context from the service container to a step container through the step data dir.
  *
- * The step process has to import the context before it opens any span of its own: the context is applied to its root
- * span only. The service container exports it before it unblocks the step, and the step process is not started before
- * that (command-wrapper waits for the previous step status).
+ * The service container writes it before it unblocks the step. The step process is not started before that
+ * (command-wrapper waits for the previous step status).
  */
 final readonly class StepTraceContext
 {
@@ -26,34 +22,10 @@ final readonly class StepTraceContext
     ) {
     }
 
-    public function export(): void
-    {
-        if (!function_exists('DDTrace\generate_distributed_tracing_headers')) {
-            return;
-        }
-
-        $this->write(generate_distributed_tracing_headers());
-    }
-
-    /**
-     * A missing or malformed file is ignored, tracing must never fail the step.
-     */
-    public function import(): void
-    {
-        if (!function_exists('DDTrace\consume_distributed_tracing_headers')) {
-            return;
-        }
-
-        $headers = $this->read();
-        if ($headers !== []) {
-            consume_distributed_tracing_headers($headers);
-        }
-    }
-
     /**
      * @param array<string, string> $headers
      */
-    private function write(array $headers): void
+    public function write(array $headers): void
     {
         if ($headers === []) {
             return;
@@ -66,9 +38,11 @@ final readonly class StepTraceContext
     }
 
     /**
+     * A missing or malformed file is ignored, tracing must never fail the step.
+     *
      * @return array<string, string>
      */
-    private function read(): array
+    public function read(): array
     {
         $filePath = $this->getFilePath();
         if (!is_file($filePath)) {
