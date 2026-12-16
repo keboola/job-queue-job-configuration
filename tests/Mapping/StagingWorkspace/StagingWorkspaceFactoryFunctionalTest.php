@@ -65,17 +65,14 @@ class StagingWorkspaceFactoryFunctionalTest extends TestCase
         }
 
         foreach ($this->createdConfigurations as $configuration) {
+            $componentId = $configuration->getComponentId();
+            $configurationId = $configuration->getConfigurationId();
+            assert(is_string($componentId) && is_string($configurationId));
             try {
-                $this->componentsApiClient->deleteConfiguration(
-                    $configuration->getComponentId(),
-                    $configuration->getConfigurationId(),
-                );
+                $this->componentsApiClient->deleteConfiguration($componentId, $configurationId);
 
                 // double-delete to remove from trash
-                $this->componentsApiClient->deleteConfiguration(
-                    $configuration->getComponentId(),
-                    $configuration->getConfigurationId(),
-                );
+                $this->componentsApiClient->deleteConfiguration($componentId, $configurationId);
             } catch (ClientException $e) {
                 if ($e->getCode() !== 404) {
                     throw $e;
