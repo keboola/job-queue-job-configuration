@@ -21,11 +21,33 @@ use Symfony\Component\Filesystem\Filesystem;
 class OutputDataLoaderMetadataTest extends BaseOutputDataLoaderTestCase
 {
     private Metadata $metadata;
+    private ?string $uniqueBucketId = null;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->metadata = new Metadata($this->clientWrapper->getBasicClient());
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->uniqueBucketId !== null) {
+            self::dropBucket($this->clientWrapper, $this->uniqueBucketId);
+        }
+        parent::tearDown();
+    }
+
+    /**
+     * The project is shared by all builds, and a failed create can leave the backend schema behind with no bucket
+     * that could be listed or dropped. A name of its own keeps a run independent of both.
+     */
+    private function createUniqueBucket(): string
+    {
+        $this->uniqueBucketId = $this->clientWrapper->getBasicClient()->createBucket(
+            $this->getResourceName() . '-' . uniqid(),
+            'in',
+        );
+        return $this->uniqueBucketId;
     }
 
     protected static function expectedDefaultTableBackend(): string
@@ -254,7 +276,7 @@ class OutputDataLoaderMetadataTest extends BaseOutputDataLoaderTestCase
 
     public function testExecutorConfigMetadata(): void
     {
-        $bucketId = $this->clientWrapper->getBasicClient()->createBucket($this->getResourceName(), 'in');
+        $bucketId = $this->createUniqueBucket();
 
         $fs = new Filesystem();
         $fs->dumpFile(
@@ -353,7 +375,7 @@ class OutputDataLoaderMetadataTest extends BaseOutputDataLoaderTestCase
 
     public function testExecutorManifestMetadata(): void
     {
-        $bucketId = $this->clientWrapper->getBasicClient()->createBucket($this->getResourceName(), 'in');
+        $bucketId = $this->createUniqueBucket();
 
         $fs = new Filesystem();
         $fs->dumpFile(
@@ -436,7 +458,7 @@ class OutputDataLoaderMetadataTest extends BaseOutputDataLoaderTestCase
 
     public function testExecutorManifestMetadataCombined(): void
     {
-        $bucketId = $this->clientWrapper->getBasicClient()->createBucket($this->getResourceName(), 'in');
+        $bucketId = $this->createUniqueBucket();
 
         $fs = new Filesystem();
         $fs->dumpFile(
