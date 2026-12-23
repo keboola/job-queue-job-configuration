@@ -8,7 +8,7 @@ use RuntimeException;
 
 /**
  * The token of the job pod's own identity, used instead of a Storage token when `KBC_ACCESS_TOKEN_PATH` is set.
- * Kubernetes rotates the file, so it is read for every request and the value is never kept.
+ * Kubernetes rotates the file, so every request reads it again.
  */
 class AccessTokenFile
 {

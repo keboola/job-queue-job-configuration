@@ -28,6 +28,8 @@ class PodStorageClientOptions extends ClientOptions
         string $userAgent,
         LoggerInterface $logger,
     ) {
+        // The parent needs a token and the clients keep this first one, which gets old when the file rotates. The
+        // middleware below sets the header of every request to Storage from the file.
         parent::__construct(
             url: $url,
             token: $tokenFile->read(),
@@ -65,7 +67,7 @@ class PodStorageClientOptions extends ClientOptions
                     '',
                 ) !== Uri::composeComponents($storageUrl->getScheme(), $storageUrl->getAuthority(), '', '', '')) {
                     /** @var PromiseInterface $promise */
-                    $promise = $handler($request, $requestOptions);
+                    $promise = $handler($request->withoutHeader('Authorization'), $requestOptions);
 
                     return $promise;
                 }
@@ -81,12 +83,11 @@ class PodStorageClientOptions extends ClientOptions
                 };
 
                 return $send()->then(static function (ResponseInterface $response) use ($request, $send) {
-                    if ($response->getStatusCode() !== 401) {
+                    // a body which cannot be rewound would go out empty the second time
+                    if ($response->getStatusCode() !== 401 || !$request->getBody()->isSeekable()) {
                         return $response;
                     }
-                    if ($request->getBody()->isSeekable()) {
-                        $request->getBody()->rewind();
-                    }
+                    $request->getBody()->rewind();
 
                     return $send();
                 });
